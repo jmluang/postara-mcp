@@ -10,13 +10,13 @@ deployment or the hosted service. Its only dependencies are `httpx` and `mcp`.
 ## Install
 
 ```bash
-pip install 'git+https://github.com/jmluang/postara-mcp.git'
+pip install postara-mcp
 ```
 
 Or run it without installing, using [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uvx --from 'git+https://github.com/jmluang/postara-mcp.git' postara-mcp
+uvx postara-mcp
 ```
 
 ## Configure
@@ -47,7 +47,7 @@ Add the server to `claude_desktop_config.json`:
   "mcpServers": {
     "postara": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/jmluang/postara-mcp.git", "postara-mcp"],
+      "args": ["postara-mcp"],
       "env": {
         "POSTARA_BASE_URL": "http://127.0.0.1:18080",
         "POSTARA_API_KEY": "pst_live_your_key_here"
@@ -57,8 +57,8 @@ Add the server to `claude_desktop_config.json`:
 }
 ```
 
-If you installed the package with `pip`, set `"command": "postara-mcp"` and drop
-`args` instead. Restart Claude Desktop; the Postara tools then appear.
+If you installed the package with `pip` instead, set `"command": "postara-mcp"`
+and drop `args`. Restart Claude Desktop; the Postara tools then appear.
 
 Cursor and Cline use the same MCP server config shape.
 
