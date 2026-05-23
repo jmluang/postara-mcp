@@ -6,3 +6,10 @@ venv/
 *.egg-info/
 build/
 dist/
+
+# Local secrets must stay outside git.
+.env
+.env.*
+*.env
+*.key
+*.pem
