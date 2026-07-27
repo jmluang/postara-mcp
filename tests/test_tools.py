@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -8,6 +9,7 @@ from postara_mcp.tools import (
     build_mcp,
     get_message,
     list_mailboxes,
+    list_messages,
     set_client,
 )
 
@@ -21,7 +23,9 @@ EXPECTED_TOOLS = {
 
 
 def client_with(handler) -> PostaraClient:
-    return PostaraClient("https://postara.test", "pst_live_test", transport=httpx.MockTransport(handler))
+    return PostaraClient(
+        "https://postara.test", "pst_live_test", transport=httpx.MockTransport(handler)
+    )
 
 
 def test_build_mcp_registers_all_tools():
@@ -37,8 +41,20 @@ def test_build_mcp_registers_all_tools():
         assert by_name[name].outputSchema["type"] == "object"
     assert by_name["mark_message_seen"].annotations.readOnlyHint is False
     assert by_name["mark_message_seen"].annotations.idempotentHint is True
-    assert by_name["get_message"].inputSchema["properties"]["body_format"]["default"] == "text"
+    assert (
+        by_name["get_message"].inputSchema["properties"]["body_format"]["default"]
+        == "readable"
+    )
     assert by_name["list_messages"].inputSchema["properties"]["limit"]["maximum"] == 200
+    assert (
+        by_name["list_messages"].inputSchema["properties"]["since"]["anyOf"][0][
+            "format"
+        ]
+        == "date-time"
+    )
+    assert by_name["list_folders"].inputSchema["properties"]["mailbox"]["pattern"] == (
+        "^[A-Za-z0-9-]+$"
+    )
 
 
 def test_tool_calls_through_to_postara():
@@ -62,7 +78,10 @@ def test_tool_calls_through_to_postara():
 def test_tool_propagates_readable_error():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
-            404, json={"error": {"code": "message_not_found", "message": "Message not found."}}
+            404,
+            json={
+                "error": {"code": "message_not_found", "message": "Message not found."}
+            },
         )
 
     client = client_with(handler)
@@ -78,7 +97,41 @@ def test_tool_propagates_readable_error():
         asyncio.run(body())
 
 
-def test_get_message_defaults_to_bounded_plain_text():
+def test_list_messages_serializes_datetime_filters_as_iso_8601():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = dict(request.url.params)
+        return httpx.Response(
+            200,
+            json={
+                "mailbox_name": "work",
+                "folder": "INBOX",
+                "messages": [],
+                "next_cursor": None,
+            },
+        )
+
+    client = client_with(handler)
+    set_client(client)
+
+    async def body():
+        try:
+            return await list_messages(
+                "work",
+                since=datetime(2026, 7, 27, 8, 30, tzinfo=timezone.utc),
+                before=datetime(2026, 7, 28, 8, 30),
+            )
+        finally:
+            await client.aclose()
+
+    asyncio.run(body())
+
+    assert captured["params"]["since"] == "2026-07-27T08:30:00+00:00"
+    assert captured["params"]["before"] == "2026-07-28T08:30:00"
+
+
+def test_get_message_defaults_to_bounded_readable_text_with_image_markers():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
@@ -93,7 +146,9 @@ def test_get_message_defaults_to_bounded_plain_text():
                     "seen": False,
                     "attachments": [],
                     "text": "hello",
-                    "html": "<img src='https://tracker.example/pixel'><b>hello</b>",
+                    "html": (
+                        "<img srcset='https://tracker.example/pixel 1x'><b>hello</b>"
+                    ),
                 },
             },
         )
@@ -109,11 +164,16 @@ def test_get_message_defaults_to_bounded_plain_text():
 
     data = asyncio.run(body())
 
-    assert data.message.text == "hello"
+    assert data.message.text == "[Image] hello"
     assert data.message.html is None
-    assert data.message.body_format == "text"
-    assert data.message.available_body_formats == ["text", "html"]
+    assert data.message.body_format == "readable"
+    assert data.message.available_body_formats == ["readable", "text", "html"]
+    assert data.message.body_characters["readable"] == len("[Image] hello")
     assert data.message.body_characters["html"] > 0
+    assert data.message.text_source == "html"
+    assert data.message.image_count == 1
+    assert data.message.remote_image_count == 1
+    assert data.message.blocked_remote_images is True
     assert data.message.content_truncated is False
     assert data.message.untrusted_content is True
 
@@ -152,7 +212,11 @@ def test_get_message_honors_total_body_budget_for_both_formats():
     assert len(data.message.text) == 700
     assert len(data.message.html) == 300
     assert data.message.content_truncated is True
-    assert data.message.body_characters == {"text": 700, "html": 700}
+    assert data.message.body_characters == {
+        "readable": 700,
+        "text": 700,
+        "html": 700,
+    }
 
 
 def test_get_message_reports_html_only_body_without_returning_it_by_default():
@@ -166,7 +230,10 @@ def test_get_message_reports_html_only_body_without_returning_it_by_default():
                     "seen": False,
                     "attachments": [{"filename": "说明书.pdf"}],
                     "text": None,
-                    "html": "<p>只有 HTML 正文</p>",
+                    "html": (
+                        "<style>.hidden { display: none }</style>"
+                        "<p>只有 <img src='cid:logo' alt='公司标志'> HTML 正文</p>"
+                    ),
                 }
             },
         )
@@ -182,11 +249,46 @@ def test_get_message_reports_html_only_body_without_returning_it_by_default():
 
     data = asyncio.run(body())
 
-    assert data.message.text is None
+    assert data.message.text == "只有 [Image: 公司标志] HTML 正文"
     assert data.message.html is None
-    assert data.message.available_body_formats == ["html"]
+    assert data.message.available_body_formats == ["readable", "html"]
     assert data.message.body_characters["html"] > 0
+    assert data.message.text_source == "html"
+    assert data.message.image_count == 1
+    assert data.message.remote_image_count == 0
+    assert data.message.blocked_remote_images is False
     assert data.message.attachments[0]["filename"] == "说明书.pdf"
+
+
+def test_get_message_readable_falls_back_to_plain_text_when_html_has_no_content():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "uid": "123",
+                    "seen": False,
+                    "attachments": [],
+                    "text": "plain fallback",
+                    "html": "<style>body { color: red }</style>",
+                }
+            },
+        )
+
+    client = client_with(handler)
+    set_client(client)
+
+    async def body():
+        try:
+            return await get_message("work", "123")
+        finally:
+            await client.aclose()
+
+    data = asyncio.run(body())
+
+    assert data.message.text == "plain fallback"
+    assert data.message.text_source == "plain"
+    assert data.message.image_count == 0
 
 
 def test_tool_wraps_unexpected_rest_shape():

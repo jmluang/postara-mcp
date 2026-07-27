@@ -19,7 +19,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "build>=1.2.2",
+    "mypy>=1.19.1",
     "pytest>=8.2.0",
+    "ruff>=0.14.14",
     "twine>=5.1.0",
 ]
 
@@ -37,3 +39,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC"]

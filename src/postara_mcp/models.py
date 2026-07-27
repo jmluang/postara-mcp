@@ -70,9 +70,13 @@ class MessageDetail(PostaraResult):
     attachments: list[dict[str, Any]] = Field(default_factory=list)
     text: str | None = None
     html: str | None = None
-    body_format: Literal["text", "html", "both"]
-    available_body_formats: list[Literal["text", "html"]]
+    body_format: Literal["readable", "text", "html", "both"]
+    available_body_formats: list[Literal["readable", "text", "html"]]
     body_characters: dict[str, int]
+    text_source: Literal["plain", "html", "none"]
+    image_count: int = Field(ge=0)
+    remote_image_count: int = Field(ge=0)
+    blocked_remote_images: bool
     content_truncated: bool
     untrusted_content: bool = True
 

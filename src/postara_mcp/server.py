@@ -6,8 +6,8 @@ the POSTARA_BASE_URL and POSTARA_API_KEY environment variables.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 import sys
+from contextlib import asynccontextmanager
 
 from postara_mcp.client import PostaraClient, PostaraConfigError
 from postara_mcp.tools import build_mcp, clear_client, set_client
