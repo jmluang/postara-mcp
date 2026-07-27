@@ -4,13 +4,13 @@ import json
 import httpx
 import pytest
 
-from postara_mcp.client import PostaraClient, PostaraMCPError
+from postara_mcp.client import PostaraClient, PostaraConfigError, PostaraMCPError
 
 API_KEY = "pst_live_test"
 
 
 def client_with(handler) -> PostaraClient:
-    return PostaraClient("http://postara.test", API_KEY, transport=httpx.MockTransport(handler))
+    return PostaraClient("https://postara.test", API_KEY, transport=httpx.MockTransport(handler))
 
 
 def run(client: PostaraClient, coro_factory):
@@ -37,12 +37,14 @@ def test_list_mailboxes_sends_key_and_returns_payload():
     def handler(request: httpx.Request) -> httpx.Response:
         captured["path"] = request.url.path
         captured["key"] = request.headers.get("X-Api-Key")
+        captured["user_agent"] = request.headers.get("User-Agent")
         return ok({"mailboxes": [{"name": "work", "health": {"status": "ok"}}]})
 
     data = run(client_with(handler), lambda c: c.list_mailboxes())
 
     assert captured["path"] == "/mailboxes"
     assert captured["key"] == API_KEY
+    assert captured["user_agent"].startswith("postara-mcp/")
     assert data["mailboxes"][0]["name"] == "work"
 
 
@@ -98,14 +100,29 @@ def test_mark_message_seen_posts_seen_body():
 
 def test_error_response_becomes_readable_postara_error():
     def handler(request: httpx.Request) -> httpx.Response:
-        return err(404, "message_not_found", "Message not found.")
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "unsupported_provider_feature",
+                    "message": "Unsupported filters.",
+                    "details": {"fields": ["text_contains", "has_attachment"]},
+                    "request_id": "req_test",
+                }
+            },
+        )
 
     with pytest.raises(PostaraMCPError) as exc:
         run(client_with(handler), lambda c: c.get_message("work", "999"))
 
     message = str(exc.value)
-    assert "message_not_found" in message
-    assert "Message not found." in message
+    assert "unsupported_provider_feature" in message
+    assert "text_contains, has_attachment" in message
+    assert "req_test" in message
+    assert exc.value.status_code == 400
+    assert exc.value.code == "unsupported_provider_feature"
+    assert exc.value.details == {"fields": ["text_contains", "has_attachment"]}
+    assert exc.value.request_id == "req_test"
 
 
 def test_network_failure_becomes_readable_error():
@@ -116,3 +133,72 @@ def test_network_failure_becomes_readable_error():
         run(client_with(handler), lambda c: c.list_mailboxes())
 
     assert "Could not reach Postara" in str(exc.value)
+    assert "connection refused" not in str(exc.value)
+    assert exc.value.code == "connection_failed"
+
+
+def test_rejects_plain_http_for_non_loopback_hosts():
+    with pytest.raises(PostaraConfigError, match="must use HTTPS"):
+        PostaraClient("http://mail.example.com", API_KEY)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:18080",
+        "http://[::1]:18080",
+        "http://localhost:18080",
+        "http://postara.localhost:18080",
+    ],
+)
+def test_allows_plain_http_for_loopback_hosts(url):
+    client = PostaraClient(url, API_KEY, transport=httpx.MockTransport(lambda _request: ok({})))
+    run(client, lambda c: c.list_mailboxes())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "postara.example.com",
+        "ftp://postara.example.com",
+        "https://user:secret@postara.example.com",
+        "https://postara.example.com/api",
+        "https://postara.example.com?token=secret",
+    ],
+)
+def test_rejects_invalid_base_urls(url):
+    with pytest.raises(PostaraConfigError):
+        PostaraClient(url, API_KEY)
+
+
+def test_invalid_success_response_becomes_structured_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>proxy error</html>")
+
+    with pytest.raises(PostaraMCPError) as exc:
+        run(client_with(handler), lambda c: c.list_mailboxes())
+
+    assert exc.value.code == "invalid_response"
+    assert exc.value.status_code == 200
+
+
+def test_success_response_must_be_a_json_object():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=["unexpected"])
+
+    with pytest.raises(PostaraMCPError) as exc:
+        run(client_with(handler), lambda c: c.list_mailboxes())
+
+    assert exc.value.code == "invalid_response"
+
+
+def test_timeout_becomes_stable_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("secret provider detail")
+
+    with pytest.raises(PostaraMCPError) as exc:
+        run(client_with(handler), lambda c: c.list_mailboxes())
+
+    assert str(exc.value) == "The Postara request timed out after 30 seconds."
+    assert exc.value.code == "request_timeout"

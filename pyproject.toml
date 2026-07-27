@@ -1,24 +1,35 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "postara-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server that exposes Postara mailboxes to Claude Desktop, Cursor, and Cline"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
-    "httpx>=0.27.0",
-    "mcp>=1.2.0",
+    "httpx>=0.27.0,<1",
+    "mcp>=1.27.0,<2",
+    "pydantic>=2.7.0,<3",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.2.0"]
+dev = [
+    "build>=1.2.2",
+    "pytest>=8.2.0",
+    "twine>=5.1.0",
+]
 
 [project.scripts]
 postara-mcp = "postara_mcp.server:main"
+
+[project.urls]
+Homepage = "https://postara.dev"
+Repository = "https://github.com/jmluang/postara-mcp"
+Issues = "https://github.com/jmluang/postara-mcp/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
